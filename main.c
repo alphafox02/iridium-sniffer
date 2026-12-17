@@ -168,6 +168,7 @@ int sidekiq_gain_val = 50;  /* hardware gain index (not dB), 0..~76 */
 int bias_tee = 0;
 int web_enabled = 0;
 int web_port = 8888;
+const char *web_map_tiles = NULL;
 int gsmtap_enabled = 0;
 char *gsmtap_host = NULL;
 int gsmtap_port = GSMTAP_DEFAULT_PORT;
@@ -1164,7 +1165,7 @@ int main(int argc, char **argv) {
     }
 
     if (web_enabled) {
-        if (web_map_init(web_port) != 0)
+        if (web_map_init(web_port, web_map_tiles) != 0)
             errx(1, "Failed to start web map server on port %d", web_port);
     }
 

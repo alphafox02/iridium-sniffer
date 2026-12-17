@@ -20,8 +20,9 @@
 #include "ida_decode.h"
 
 /* Initialize and start the web map HTTP server on the given port.
- * Spawns a background thread. Returns 0 on success. */
-int web_map_init(int port);
+ * tile_url: Leaflet tile URL template for the map, or NULL for the
+ * OpenStreetMap default. Spawns a background thread. Returns 0 on success. */
+int web_map_init(int port, const char *tile_url);
 
 /* Shut down the web map server and free resources. */
 void web_map_shutdown(void);

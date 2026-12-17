@@ -281,6 +281,14 @@ All layers are individually toggleable via the layer control panel.
 
 Data updates once per second via Server-Sent Events. The map uses Leaflet.js with OpenStreetMap tiles, loaded from CDN. No files need to be installed or served separately.
 
+Map tiles come from OpenStreetMap by default, no API key needed. To use a different tile server, such as a local one for use without internet, pass a Leaflet URL template:
+
+```bash
+./iridium-sniffer -i soapy-0 --web --map-tiles='http://localhost:8080/tile/{z}/{x}/{y}.png'
+```
+
+In dark mode the tiles are shown inverted; switch to light mode to see them unchanged.
+
 ### Aircraft Position Layer
 
 When `--web` and `--acars` are used together, decoded ACARS messages are correlated with the most recent IRA ground beam position to estimate the transmitting aircraft's location:
@@ -924,6 +932,9 @@ Detection:
 
 Web map:
     --web[=PORT]            enable live web map (default port: 8888)
+    --map-tiles=URL         map tile server for the web map, as a Leaflet
+                             URL template with {z}/{x}/{y} (default:
+                             OpenStreetMap; use for a local tile server)
 
 GSMTAP:
     --gsmtap[=HOST:PORT]    send IDA frames as GSMTAP/LAPDm via UDP

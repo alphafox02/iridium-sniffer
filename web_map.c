@@ -904,6 +904,8 @@ static const char HTML_PAGE[] =
 "html.light #bar .title{color:#0f172a}\n"
 "html.light .stat{color:#475569}\n"
 "html.light .val{color:#0284c7}\n"
+"html:not(.light) .leaflet-tile-pane{\n"
+"  filter:invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9)}\n"
 "html.light .leaflet-container{background:#f8fafc}\n"
 "html.light .leaflet-control-layers{background:rgba(255,255,255,0.95)!important;\n"
 "  color:#1e293b!important;border-color:#cbd5e1!important}\n"
@@ -1010,16 +1012,15 @@ static const char HTML_PAGE[] =
 "</div>\n"
 "<script>\n"
 "var map=L.map('map',{zoomControl:true}).setView([20,0],2);\n"
-"var tileLayer=null;\n"
+"var TILE_URL=null;\n"
+"var tileLayer=L.tileLayer(TILE_URL||'https://tile.openstreetmap.org/{z}/{x}/{y}.png',\n"
+"  {maxZoom:19,attribution:TILE_URL?'':\n"
+"   '&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors'\n"
+"  }).addTo(map);\n"
 "function setTheme(name){\n"
 "  var html=document.documentElement;\n"
 "  if(name==='light'){html.classList.add('light')}else{html.classList.remove('light')}\n"
 "  try{localStorage.setItem('theme',name)}catch(e){}\n"
-"  if(tileLayer)map.removeLayer(tileLayer);\n"
-"  var url=(name==='light')?'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png'\n"
-"                          :'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';\n"
-"  tileLayer=L.tileLayer(url,{attribution:'CartoDB',maxZoom:18,\n"
-"    subdomains:'abcd'}).addTo(map);\n"
 "  var btn=document.getElementById('theme-toggle');\n"
 "  if(btn)btn.textContent=(name==='light')?'\\u263C':'\\u263E';\n"
 "}\n"
@@ -1466,6 +1467,50 @@ static const char HTML_PAGE[] =
 "connect();\n"
 "</script></body></html>\n";
 
+/* Page actually served: HTML_PAGE, or a copy with a custom tile URL. */
+static const char *page_html = HTML_PAGE;
+static size_t page_len = sizeof(HTML_PAGE) - 1;
+static char *page_custom = NULL;
+
+/* Put a --map-tiles URL into the page as a JavaScript string. Quotes,
+ * backslashes and HTML-significant characters become \uXXXX escapes so the
+ * value cannot end the string or the script element. */
+static int build_page(const char *tile_url)
+{
+    static const char marker[] = "var TILE_URL=null;";
+    const char *at = strstr(HTML_PAGE, marker);
+    if (!at)
+        return -1;
+
+    size_t ulen = strlen(tile_url);
+    size_t cap = sizeof(HTML_PAGE) + ulen * 6 + 32;
+    char *out = malloc(cap);
+    if (!out)
+        return -1;
+
+    size_t head = (size_t)(at - HTML_PAGE);
+    memcpy(out, HTML_PAGE, head);
+    size_t n = head;
+    n += (size_t)sprintf(out + n, "var TILE_URL=\"");
+    for (const unsigned char *p = (const unsigned char *)tile_url; *p; p++) {
+        if (*p < 0x20 || *p == '"' || *p == '\\' || *p == '<' ||
+            *p == '>' || *p == '&' || *p == '\'')
+            n += (size_t)sprintf(out + n, "\\u%04x", *p);
+        else
+            out[n++] = (char)*p;
+    }
+    n += (size_t)sprintf(out + n, "\";");
+    const char *tail = at + sizeof(marker) - 1;
+    size_t tlen = sizeof(HTML_PAGE) - 1 - (size_t)(tail - HTML_PAGE);
+    memcpy(out + n, tail, tlen);
+    n += tlen;
+
+    page_custom = out;
+    page_html = out;
+    page_len = n;
+    return 0;
+}
+
 /* ---- HTTP request handling ---- */
 
 static void send_response(int fd, const char *status, const char *content_type,
@@ -1549,8 +1594,7 @@ static void handle_client(int fd)
     if (qs) *qs = '\0';
 
     if (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) {
-        send_response(fd, "200 OK", "text/html",
-                       HTML_PAGE, sizeof(HTML_PAGE) - 1);
+        send_response(fd, "200 OK", "text/html", page_html, (int)page_len);
         close(fd);
     } else if (strcmp(path, "/api/events") == 0) {
         if (atomic_fetch_add(&sse_client_count, 1) >= MAX_SSE_CLIENTS) {
@@ -1710,10 +1754,21 @@ static void *server_thread_fn(void *arg)
 
 /* ---- Public interface ---- */
 
-int web_map_init(int port)
+int web_map_init(int port, const char *tile_url)
 {
     memset(&state, 0, sizeof(state));
     pthread_mutex_init(&state.lock, NULL);
+
+    if (tile_url && *tile_url) {
+        if (!strstr(tile_url, "{z}") || !strstr(tile_url, "{x}") ||
+            !strstr(tile_url, "{y}"))
+            fprintf(stderr, "web_map: warning: --map-tiles URL has no "
+                    "{z}/{x}/{y} placeholders: %s\n", tile_url);
+        if (build_page(tile_url) != 0) {
+            fprintf(stderr, "web_map: could not apply --map-tiles\n");
+            return -1;
+        }
+    }
 
     /* Ignore SIGPIPE (broken SSE connections) */
     signal(SIGPIPE, SIG_IGN);
