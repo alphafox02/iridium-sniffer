@@ -24,7 +24,7 @@ Native GSMTAP output (`--gsmtap`) sends decoded IDA (Iridium Data) frames direct
 - ZMQ PUB/SUB output (`--zmq`) for multi-consumer iridium-toolkit compatibility
 - ZMQ SUB and VITA 49 (VRT) network IQ input for remote SDR and distributed setups
 - BaseStation (SBS) aircraft position feed for VRS, tar1090, and other tracking tools
-- Aircraft position extraction from ACARS free text (H1/POS, label 20, 44, 4J, 15, SA)
+- Aircraft positions from ACARS position reports (H1 and label 20 POS, label 44 event reports, label 15 FST)
 - Multi-threaded architecture: detection, downmix pool, demodulation, stats
 - HackRF, BladeRF, USRP, SDRplay, and SoapySDR support
 - Reads ci8, ci16, and cf32 IQ files with SigMF metadata auto-detection
@@ -610,11 +610,10 @@ Output format (one line per position):
 MSG,3,1,1,A98539,1,2026/04/06,00:15:54.000,2026/04/06,00:15:54.000,UAL928,37000,,,52.000,-40.000,,,,0
 ```
 
-Four position sources feed the output, in priority order:
+Three position sources feed the output, in priority order:
 1. **ADS-C GPS** -- structured position from ARINC-622 ADS-C reports (requires libacars)
-2. **ACARS free text** -- coordinates extracted from known message labels (H1/POS, label 20, 44, 4J, 15, SA)
-3. **Waypoint lookup** -- first/current fix name resolved via bundled 125K-entry aviation waypoint database
-4. **Beam estimate** -- approximate position from IRA ground beam correlation (~200 km accuracy)
+2. **ACARS position reports** -- the position an aircraft reports in message text: H1 and label 20 POS reports, label 44 POS/ETA/OFF/ON/IN event reports, label 15 FST reports. Each is parsed by its own format. Coordinates in flight plans, route and wind requests are waypoints ahead of the aircraft, not where it is, and are never used.
+3. **Beam estimate** -- approximate position from IRA ground beam correlation (~200 km accuracy)
 
 The aircraft database is stored at `~/.iridium-sniffer/aircraft.csv` and can be updated at any time with `--update-db`. Use `--aircraft-db=PATH` to specify a custom path.
 

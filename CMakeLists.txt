@@ -146,6 +146,7 @@ set(SOURCES
     ${PROJECT_SOURCE_DIR}/web_map.c
     ${PROJECT_SOURCE_DIR}/doppler_pos.c
     ${PROJECT_SOURCE_DIR}/sbd_acars.c
+    ${PROJECT_SOURCE_DIR}/acars_position.c
     ${PROJECT_SOURCE_DIR}/window_func.c
     ${PROJECT_SOURCE_DIR}/simd_generic.c
     ${PROJECT_SOURCE_DIR}/vita49.c
@@ -210,6 +211,11 @@ add_executable(iridium-sniffer ${SOURCES})
 add_executable(doppler_sim EXCLUDE_FROM_ALL tests/doppler_sim.c doppler_pos.c)
 target_link_libraries(doppler_sim m Threads::Threads)
 set_property(TARGET doppler_sim PROPERTY C_STANDARD 99)
+
+# ACARS text positions: make acars_position_test && ./acars_position_test
+add_executable(acars_position_test EXCLUDE_FROM_ALL tests/acars_position_test.c acars_position.c)
+target_link_libraries(acars_position_test m)
+set_property(TARGET acars_position_test PROPERTY C_STANDARD 99)
 
 # Native IRA/IBC decoder over RAW lines: make raw_decode && ./raw_decode < x.raw
 add_executable(raw_decode EXCLUDE_FROM_ALL tests/raw_decode.c frame_decode.c)
