@@ -111,6 +111,7 @@ typedef enum {
 double samp_rate = 10000000;
 double center_freq = IR_DEFAULT_CENTER_FREQ;
 int verbose = 0;
+int status_interval = -1;  /* seconds; -1 = 1 on a terminal, else 60 */
 int live = 0;
 char *file_info = NULL;
 double threshold_db = IR_DEFAULT_THRESHOLD;
@@ -834,7 +835,7 @@ static void *output_thread_fn(void *arg) {
 
 /* ---- Stats thread (gr-iridium/iridium-extractor compatible format) ---- */
 /*
- * Output format (to stderr, once per second):
+ * Output format (to stderr, every status_interval seconds):
  *   timestamp | i: N/s | i_avg: N/s | q_max: N | i_ok: N% |
  *   o: N/s | ok: N% | ok: N/s | ok_avg: N% | ok: TOTAL | ok_avg: N/s | d: N
  *
@@ -854,6 +855,8 @@ static void *output_thread_fn(void *arg) {
 
 static void *stats_thread_fn(void *arg) {
     (void)arg;
+    if (status_interval < 0)
+        status_interval = isatty(STDERR_FILENO) ? 1 : 60;
     unsigned long t0 = now_ms();
     unsigned long prev_t = t0;
     unsigned long prev_det = 0, prev_ok = 0, prev_sub = 0;
@@ -878,8 +881,11 @@ static void *stats_thread_fn(void *arg) {
         unsigned long now = now_ms();
         double dt = (now - prev_t) / 1000.0;
         double elapsed = (now - t0) / 1000.0;
-        if (dt < 0.01 || elapsed < 0.01) { prev_t = now; continue; }
-        prev_t = now;
+        if (dt < 0.01 || elapsed < 0.01) continue;
+
+        /* Status line every status_interval seconds, rates averaged over
+         * the interval; 0 turns it off. Warnings below are not affected. */
+        int due = status_interval > 0 && dt + 0.5 >= status_interval;
 
         unsigned long det     = atomic_load(&stat_n_detected);
         unsigned long handled = atomic_load(&stat_n_handled);
@@ -925,101 +931,112 @@ static void *stats_thread_fn(void *arg) {
             }
         }
 
-        /* Per-interval deltas */
-        unsigned long dd    = det     - prev_det;
-        unsigned long dk    = ok      - prev_ok;
-        unsigned long ds    = sub     - prev_sub;
-        unsigned long dh    = handled - prev_handled;
-        uint64_t dsamp      = samp    - prev_samples;
-
         /* Track max queue depth */
         unsigned qsz = (unsigned)samples_queue.queue_size;
         if (qsz > q_max) q_max = qsz;
 
-        /* Rates */
-        double in_rate     = dd / dt;
-        double in_rate_avg = det / elapsed;
-        double out_rate    = dh / dt;
-        double ok_rate     = ds / dt;
-        double ok_rate_avg = sub / elapsed;
+        if (due) {
+            /* Per-interval deltas */
+            unsigned long dd    = det     - prev_det;
+            unsigned long dk    = ok      - prev_ok;
+            unsigned long ds    = sub     - prev_sub;
+            unsigned long dh    = handled - prev_handled;
+            uint64_t dsamp      = samp    - prev_samples;
 
-        /* Ratios */
-        double in_ok_pct  = dd > 0  ? 100.0 * dk  / dd  : 0;
-        double out_ok_pct = dd > 0  ? 100.0 * ds  / dd  : 0;
-        double ok_avg_pct = det > 0 ? 100.0 * sub / det : 0;
+            /* Rates */
+            double in_rate     = dd / dt;
+            double in_rate_avg = det / elapsed;
+            double out_rate    = dh / dt;
+            double ok_rate     = ds / dt;
+            double ok_rate_avg = sub / elapsed;
 
-        if (diagnostic_mode) {
-            /* Diagnostic mode display */
-            int runtime_sec = (int)elapsed;
-            int hours = runtime_sec / 3600;
-            int mins = (runtime_sec % 3600) / 60;
-            int secs = runtime_sec % 60;
+            /* Ratios */
+            double in_ok_pct  = dd > 0  ? 100.0 * dk  / dd  : 0;
+            double out_ok_pct = dd > 0  ? 100.0 * ds  / dd  : 0;
+            double ok_avg_pct = det > 0 ? 100.0 * sub / det : 0;
 
-            /* Bursts per minute */
-            double burst_per_min = (elapsed > 0) ? (det * 60.0 / elapsed) : 0;
+            if (diagnostic_mode) {
+                /* Diagnostic mode display */
+                int runtime_sec = (int)elapsed;
+                int hours = runtime_sec / 3600;
+                int mins = (runtime_sec % 3600) / 60;
+                int secs = runtime_sec % 60;
 
-            /* Get noise floor and peak signal from detector */
-            float noise_floor = global_detector ? burst_detector_noise_floor(global_detector) : -120.0f;
-            float peak_signal = global_detector ? burst_detector_peak_signal(global_detector) : 0.0f;
-            float signal_gap = peak_signal - noise_floor;
+                /* Bursts per minute */
+                double burst_per_min = (elapsed > 0) ? (det * 60.0 / elapsed) : 0;
 
-            fprintf(stderr, "Runtime: %02d:%02d:%02d  |  "
-                           "Bursts: %lu detected (%.1f/min)  |  "
-                           "Decoded: %lu (ok_avg: %.0f%%)  |  "
-                           "Noise: %.1f dBFS/Hz  |  "
-                           "Peak: %.1f dB  ",
-                           hours, mins, secs,
-                           det, burst_per_min,
-                           sub, ok_avg_pct,
-                           noise_floor, peak_signal);
+                /* Get noise floor and peak signal from detector */
+                float noise_floor = global_detector ? burst_detector_noise_floor(global_detector) : -120.0f;
+                float peak_signal = global_detector ? burst_detector_peak_signal(global_detector) : 0.0f;
+                float signal_gap = peak_signal - noise_floor;
 
-            /* Simple status guidance */
-            if (loss_pct >= LOSS_WARN_PCT) {
-                fprintf(stderr, "| Losing %.0f%% of samples - lower sample rate",
-                        loss_pct);
-            } else if (det == 0 && elapsed > 120) {
-                fprintf(stderr, "| No bursts detected - check antenna");
-            } else if (ok_avg_pct >= 70 && burst_per_min >= 3) {
-                fprintf(stderr, "| Setup looks good (gap: %.1f dB)", signal_gap);
-            } else if (ok_avg_pct < 70 && det > 10) {
-                fprintf(stderr, "| Low decode rate - try adjusting gain");
-            } else if (ok_avg_pct >= 70 && burst_per_min < 3 && elapsed > 60) {
-                fprintf(stderr, "| Good decode rate but low burst count");
-            }
+                fprintf(stderr, "Runtime: %02d:%02d:%02d  |  "
+                               "Bursts: %lu detected (%.1f/min)  |  "
+                               "Decoded: %lu (ok_avg: %.0f%%)  |  "
+                               "Noise: %.1f dBFS/Hz  |  "
+                               "Peak: %.1f dB  ",
+                               hours, mins, secs,
+                               det, burst_per_min,
+                               sub, ok_avg_pct,
+                               noise_floor, peak_signal);
 
-            fprintf(stderr, "\n");
-        } else {
-            /* Print in gr-iridium format */
-            fprintf(stderr, "%ld", (long)time(NULL));
-            if (!live) {
-                double srr = (samp_rate > 0 && dt > 0) ? dsamp / (samp_rate * dt) * 100 : 0;
-                fprintf(stderr, " | srr: %5.1f%%", srr);
+                /* Simple status guidance */
+                if (loss_pct >= LOSS_WARN_PCT) {
+                    fprintf(stderr, "| Losing %.0f%% of samples - lower sample rate",
+                            loss_pct);
+                } else if (det == 0 && elapsed > 120) {
+                    fprintf(stderr, "| No bursts detected - check antenna");
+                } else if (ok_avg_pct >= 70 && burst_per_min >= 3) {
+                    fprintf(stderr, "| Setup looks good (gap: %.1f dB)", signal_gap);
+                } else if (ok_avg_pct < 70 && det > 10) {
+                    fprintf(stderr, "| Low decode rate - try adjusting gain");
+                } else if (ok_avg_pct >= 70 && burst_per_min < 3 && elapsed > 60) {
+                    fprintf(stderr, "| Good decode rate but low burst count");
+                }
+
+                fprintf(stderr, "\n");
             } else {
-                fprintf(stderr, " | i: %3.0f/s", in_rate);
+                /* Print in gr-iridium format */
+                fprintf(stderr, "%ld", (long)time(NULL));
+                if (!live) {
+                    double srr = (samp_rate > 0 && dt > 0) ? dsamp / (samp_rate * dt) * 100 : 0;
+                    fprintf(stderr, " | srr: %5.1f%%", srr);
+                } else {
+                    fprintf(stderr, " | i: %3.0f/s", in_rate);
+                }
+                fprintf(stderr, " | i_avg: %3.0f/s", in_rate_avg);
+                fprintf(stderr, " | q_max: %4u", q_max);
+                fprintf(stderr, " | i_ok: %3.0f%%", in_ok_pct);
+                fprintf(stderr, " | o: %4.0f/s", out_rate);
+                fprintf(stderr, " | ok: %3.0f%%", out_ok_pct);
+                fprintf(stderr, " | ok: %3.0f/s", ok_rate);
+                fprintf(stderr, " | ok_avg: %3.0f%%", ok_avg_pct);
+                fprintf(stderr, " | ok: %10lu", sub);
+                fprintf(stderr, " | ok_avg: %3.0f/s", ok_rate_avg);
+                fprintf(stderr, " | d: %lu", dropped);
+                if (loss_pct >= 1.0)
+                    fprintf(stderr, " | sl: %.0f%%", loss_pct);
+                {
+                    unsigned long fd = atomic_load(&stat_n_frame_drops);
+                    unsigned long od = atomic_load(&stat_n_output_drops);
+                    if (fd > 0 || od > 0)
+                        fprintf(stderr, " | fd: %lu/%lu", fd, od);
+                }
+                fprintf(stderr, "\n");
             }
-            fprintf(stderr, " | i_avg: %3.0f/s", in_rate_avg);
-            fprintf(stderr, " | q_max: %4u", q_max);
-            fprintf(stderr, " | i_ok: %3.0f%%", in_ok_pct);
-            fprintf(stderr, " | o: %4.0f/s", out_rate);
-            fprintf(stderr, " | ok: %3.0f%%", out_ok_pct);
-            fprintf(stderr, " | ok: %3.0f/s", ok_rate);
-            fprintf(stderr, " | ok_avg: %3.0f%%", ok_avg_pct);
-            fprintf(stderr, " | ok: %10lu", sub);
-            fprintf(stderr, " | ok_avg: %3.0f/s", ok_rate_avg);
-            fprintf(stderr, " | d: %lu", dropped);
-            if (loss_pct >= 1.0)
-                fprintf(stderr, " | sl: %.0f%%", loss_pct);
-            {
-                unsigned long fd = atomic_load(&stat_n_frame_drops);
-                unsigned long od = atomic_load(&stat_n_output_drops);
-                if (fd > 0 || od > 0)
-                    fprintf(stderr, " | fd: %lu/%lu", fd, od);
-            }
-            fprintf(stderr, "\n");
-        }
 
-        /* Suppress unused variable warning */
-        (void)dsamp;
+            /* Suppress unused variable warning */
+            (void)dsamp;
+
+            /* Reset per-interval tracking */
+            prev_t       = now;
+            q_max        = 0;
+            prev_det     = det;
+            prev_ok      = ok;
+            prev_sub     = sub;
+            prev_handled = handled;
+            prev_samples = samp;
+        }
 
         /* Doppler positioning: attempt solve every 10 seconds */
         if (position_enabled && (int)elapsed % 10 == 0 && elapsed > 5) {
@@ -1035,14 +1052,6 @@ static void *stats_thread_fn(void *arg) {
                         sol.n_satellites, sol.n_measurements);
             }
         }
-
-        /* Reset per-interval tracking */
-        q_max = 0;
-        prev_det     = det;
-        prev_ok      = ok;
-        prev_sub     = sub;
-        prev_handled = handled;
-        prev_samples = samp;
     }
     return NULL;
 }

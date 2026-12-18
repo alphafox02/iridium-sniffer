@@ -51,6 +51,7 @@ typedef enum {
 extern double samp_rate;
 extern double center_freq;
 extern int verbose;
+extern int status_interval;
 extern int live;
 extern char *file_info;
 extern double threshold_db;
@@ -251,6 +252,8 @@ static void usage(int exitcode) {
 "    --update-db              download/update aircraft database and exit\n"
 "\n"
 "    -v, --verbose           verbose output to stderr\n"
+"    --status=SECS           status line every SECS seconds, 0 for none\n"
+"                             (default: 1 on a terminal, 60 in a log)\n"
 "    -h, --help              show this help\n"
 "    --list                  list available SDR interfaces\n"
 "\n"
@@ -311,6 +314,7 @@ void parse_options(int argc, char **argv) {
         OPT_GSMTAP,
         OPT_SAVE_BURSTS,
         OPT_DIAGNOSTIC,
+        OPT_STATUS,
         OPT_GARDNER,
         OPT_NO_GARDNER,
         OPT_PARSED,
@@ -350,6 +354,7 @@ void parse_options(int argc, char **argv) {
         { "file-info",      required_argument, NULL, OPT_FILE_INFO },
         { "format",         required_argument, NULL, OPT_FORMAT },
         { "verbose",        no_argument,       NULL, 'v' },
+        { "status",         required_argument, NULL, OPT_STATUS },
         { "help",           no_argument,       NULL, 'h' },
         { "list",           no_argument,       NULL, OPT_LIST },
         { "hackrf-lna",     required_argument, NULL, OPT_HACKRF_LNA },
@@ -561,6 +566,16 @@ void parse_options(int argc, char **argv) {
             case OPT_DIAGNOSTIC:
                 diagnostic_mode = 1;
                 break;
+
+            case OPT_STATUS: {
+                char *end;
+                long v = strtol(optarg, &end, 10);
+                if (end == optarg || *end || v < 0 || v > 86400)
+                    errx(1, "--status takes seconds between status lines, "
+                         "0 for none (got '%s')", optarg);
+                status_interval = (int)v;
+                break;
+            }
 
             case OPT_GARDNER:
                 use_gardner = 1;

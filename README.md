@@ -976,6 +976,8 @@ Output:
     --simd=MODE             SIMD kernel selection: auto (default), avx2, sse42, neon, scalar
     --no-simd               alias for --simd=scalar
     -v, --verbose           verbose output to stderr
+    --status=SECS           status line every SECS seconds, 0 for none
+                             (default: 1 on a terminal, 60 in a log)
     -h, --help              show this help
     --list                  list available SDR interfaces
 ```
