@@ -333,8 +333,11 @@ static void hub_emit_acars(const char *mode, const char *reg, char ack,
         hub_buf_append(",\"flight\":\"%s\"", esc_flt);
     }
     if (msg_num && msg_num[0]) {
-        char esc_mn[16];
-        hub_json_escape(msg_num, (int)strlen(msg_num), esc_mn, sizeof(esc_mn));
+        /* Full 4-character number (e.g. M01A), as iridium-toolkit sends */
+        char mn[8], esc_mn[32];
+        snprintf(mn, sizeof(mn), "%.3s%c", msg_num,
+                 msg_num_seq ? msg_num_seq : '\0');
+        hub_json_escape(mn, (int)strlen(mn), esc_mn, sizeof(esc_mn));
         hub_buf_append(",\"message_number\":\"%s\"", esc_mn);
     }
 
@@ -342,7 +345,7 @@ static void hub_emit_acars(const char *mode, const char *reg, char ack,
     hub_buf_append("}");
 
     /* top-level freq, level, header */
-    hub_buf_append(",\"freq\":%.1f", frequency);
+    hub_buf_append(",\"freq\":%.0f", frequency);
     hub_buf_append(",\"level\":%.2f", (double)magnitude);
     hub_buf_append(",\"header\":\"%s\"", hdr_hex);
 
